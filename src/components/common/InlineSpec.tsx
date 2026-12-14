@@ -75,7 +75,7 @@ export function flatten(
   prefix: string,
   depth: number,
   verbatimKeys = false,
-  parentKey?: string
+  path: readonly string[] = []
 ): Leaf[] {
   if (value === null || value === undefined) return [];
 
@@ -85,7 +85,7 @@ export function flatten(
       return [{ path: prefix || 'items', value: value.join(', ') }];
     }
     return value.flatMap((v, i) =>
-      flatten(v, prefix ? `${prefix}[${i}]` : `[${i}]`, depth - 1, verbatimKeys, parentKey)
+      flatten(v, prefix ? `${prefix}[${i}]` : `[${i}]`, depth - 1, verbatimKeys, path)
     );
   }
 
@@ -99,8 +99,8 @@ export function flatten(
           v,
           prefix ? `${prefix}.${name}` : name,
           depth - 1,
-          isDataKeyMap(k, parentKey) || FREE_FORM_MAPS.has(k),
-          k
+          isDataKeyMap(k, path) || FREE_FORM_MAPS.has(k),
+          [...path, k]
         );
       });
   }

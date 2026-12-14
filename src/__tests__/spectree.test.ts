@@ -121,9 +121,12 @@ describe('data keys in the spec views', () => {
   });
 
   // A cell that shows `customTags` without its field name gets the same rule.
+  // The key is a tag name, so tidying it would show a name the cluster does
+  // not have, which is what separates this case from an ordinary field.
   it('keeps a root data map as written in the inline view', () => {
-    const leaves = flatten({ env: { literal: { value: 'dev' } } }, '', 6, true);
-    expect(leaves.map(leaf => leaf.path)).toContain('env.literal.value');
+    const leaves = flatten({ 'X-Custom-Tag': { literal: { value: 'dev' } } }, '', 6, true);
+    expect(leaves.map(leaf => leaf.path)).toContain('X-Custom-Tag.literal.value');
+    expect(leaves.map(leaf => leaf.path)).not.toContain('xcustomtag.literal.value');
   });
 
   it('keeps the keys of the free-form maps in the inline view', () => {
@@ -131,14 +134,58 @@ describe('data keys in the spec views', () => {
     expect(leaves.map(leaf => leaf.path)).toContain('matchlabels.team-id');
   });
 
-  it('lets the user select a heading that names data', () => {
+  it('lets the user select the heading that names data, not the map above it', () => {
     const { container } = render(
       createElement(SpecTree, {
-        value: { headers: { request: { set: { 'x-user-id': '42' } } } },
+        value: { headers: { 'x-user-id': { exact: '42' } } },
         collapseDepth: 6,
       })
     );
-    const headings = container.querySelectorAll('[data-selectable="true"]');
-    expect(headings.length).toBeGreaterThan(0);
+    const selectable = [...container.querySelectorAll('[data-selectable="true"]')].map(
+      heading => heading.textContent ?? ''
+    );
+    expect(selectable.some(text => text.includes('x-user-id'))).toBe(true);
+    expect(selectable).not.toContain('Headers');
+  });
+
+  // `set` and `add` name headers only below `headers`, and only there.
+  it('keeps header operation keys as written below both request and response', () => {
+    const value = {
+      headers: {
+        request: { set: { 'x-user-id': { exact: '42' } }, add: { 'x-trace-id': '1' } },
+        response: { set: { 'x-served-by': '1' }, add: { 'x-cache': 'hit' } },
+      },
+    };
+    const { container } = render(createElement(SpecTree, { value, collapseDepth: 6 }));
+    for (const name of ['x-user-id', 'x-trace-id', 'x-served-by', 'x-cache']) {
+      expect(container.textContent).toContain(name);
+    }
+    const paths = flatten(value, '', 6).map(leaf => leaf.path);
+    expect(paths).toContain('headers.request.set.x-user-id.exact');
+    expect(paths).toContain('headers.request.add.x-trace-id');
+    expect(paths).toContain('headers.response.set.x-served-by');
+    expect(paths).toContain('headers.response.add.x-cache');
+  });
+
+  // `request` outside `headers` is a plain schema field, so the key below it
+  // is tidied as well; only `headers.request` names headers.
+  it('does not treat set or add as headers outside headers', () => {
+    const value = { request: { set: { 'x-user-id': '42' }, timeout: '1s' } };
+    const { container } = render(createElement(SpecTree, { value, collapseDepth: 6 }));
+    expect(container.textContent).toContain('X user id');
+    expect(container.textContent).not.toContain('x-user-id');
+  });
+
+  // Only the name the user wrote stays as written; the schema fields below it
+  // are tidied at every level of the chain.
+  it('tidies schema fields below a header name in the tree', () => {
+    const { container } = render(
+      createElement(SpecTree, {
+        value: { headers: { 'x-user-id': { exact: { value: '42' } } } },
+        collapseDepth: 6,
+      })
+    );
+    expect(container.textContent).toContain('x-user-id › Exact');
+    expect(container.textContent).not.toContain('x-user-id › exact');
   });
 });

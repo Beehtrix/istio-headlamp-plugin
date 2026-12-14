@@ -20,8 +20,11 @@ export interface SpecTreeProps {
    * written. Set for the maps keyed by a header or a parameter name.
    */
   verbatimKeys?: boolean;
-  /** Internal: the key this value sits under, for the maps that only name data in one place. */
-  parentKey?: string;
+  /**
+   * Internal: the keys this value sits under, root first. A map that only
+   * names data in one place (`headers.request.set`) is found from these.
+   */
+  path?: readonly string[];
 }
 
 const MAX_DEPTH = 12;
@@ -31,7 +34,7 @@ export function SpecTree({
   collapseDepth = 3,
   depth = 0,
   verbatimKeys = false,
-  parentKey,
+  path = [],
 }: SpecTreeProps) {
   if (depth > MAX_DEPTH) {
     return <Mono>…</Mono>;
@@ -46,7 +49,7 @@ export function SpecTree({
         collapseDepth={collapseDepth}
         depth={depth}
         verbatimKeys={verbatimKeys}
-        parentKey={parentKey}
+        path={path}
       />
     );
   }
@@ -57,7 +60,7 @@ export function SpecTree({
         collapseDepth={collapseDepth}
         depth={depth}
         verbatimKeys={verbatimKeys}
-        parentKey={parentKey}
+        path={path}
       />
     );
   }
@@ -159,8 +162,14 @@ export const DATA_KEY_MAPS = new Set([
  * keys below them are header names. Anywhere else they are ordinary schema
  * field names, so they only count as data keys below a request or response.
  */
-export function isDataKeyMap(key: string, parentKey?: string): boolean {
-  if (key === 'set' || key === 'add') return parentKey === 'request' || parentKey === 'response';
+export function isDataKeyMap(key: string, path: readonly string[] = []): boolean {
+  if (key === 'set' || key === 'add') {
+    // `set` and `add` only name headers below `headers.request` or
+    // `headers.response`; anywhere else they are ordinary schema fields.
+    const parent = path[path.length - 1];
+    const grandparent = path[path.length - 2];
+    return (parent === 'request' || parent === 'response') && grandparent === 'headers';
+  }
   return DATA_KEY_MAPS.has(key);
 }
 
@@ -197,7 +206,8 @@ function MapChips({ map }: { map: Record<string, unknown> }) {
 function flattenChain(
   key: string,
   value: unknown,
-  verbatimKeys: boolean
+  verbatimKeys: boolean,
+  path: readonly string[]
 ): { label: string; value: unknown } {
   let label = verbatimKeys ? key : humanizeKey(key);
   let current = value;
@@ -210,8 +220,10 @@ function flattenChain(
     const [childKey, childValue] = Object.entries(current as Record<string, unknown>)[0];
     if (childValue === null || typeof childValue !== 'object' || Array.isArray(childValue)) break;
     if (FREE_FORM_MAPS.has(childKey) && isFlatMap(childValue)) break;
-    if (DATA_KEY_MAPS.has(childKey)) break;
-    label = `${label} › ${verbatimKeys ? childKey : humanizeKey(childKey)}`;
+    // A map keyed by data names stops the chain: those names are the user's.
+    if (isDataKeyMap(childKey, [...path, key])) break;
+    // Only the first name is user data; the keys below it are schema fields.
+    label = `${label} › ${humanizeKey(childKey)}`;
     current = childValue;
   }
   return { label, value: current };
@@ -344,13 +356,13 @@ function ArrayNode({
   collapseDepth,
   depth,
   verbatimKeys,
-  parentKey,
+  path,
 }: {
   items: unknown[];
   collapseDepth: number;
   depth: number;
   verbatimKeys: boolean;
-  parentKey?: string;
+  path: readonly string[];
 }) {
   if (items.length === 0) {
     return <Muted>(empty list)</Muted>;
@@ -368,7 +380,7 @@ function ArrayNode({
         collapseDepth={collapseDepth}
         depth={depth}
         verbatimKeys={verbatimKeys}
-        parentKey={parentKey}
+        path={path}
       />
     );
   }
@@ -391,6 +403,7 @@ function ArrayNode({
             collapseDepth={collapseDepth}
             depth={depth + 1}
             verbatimKeys={verbatimKeys}
+            path={path}
           />
         </Nested>
       ))}
@@ -403,17 +416,18 @@ function ObjectNode({
   collapseDepth,
   depth,
   verbatimKeys,
-  parentKey,
+  path,
 }: {
   obj: Record<string, unknown>;
   collapseDepth: number;
   depth: number;
   verbatimKeys: boolean;
-  parentKey?: string;
+  path: readonly string[];
 }) {
   const label = (key: string) => (verbatimKeys ? key : humanizeKey(key));
-  /** Keys below a data map are data, so the whole subtree renders as written. */
-  const childVerbatim = (key: string) => isDataKeyMap(key, parentKey);
+  /** Keys below a data map are data, so they render as written. */
+  const childVerbatim = (key: string) => isDataKeyMap(key, path);
+  const childPath = (key: string) => [...path, key];
   const entries = Object.entries(obj).filter(([, v]) => v !== undefined);
   if (entries.length === 0) {
     return <Muted>(empty)</Muted>;
@@ -465,16 +479,16 @@ function ObjectNode({
 
         // A header or parameter map keeps its keys as written, whatever the
         // values are, so it renders as its own node with verbatim keys.
-        if (isComplex && isDataKeyMap(key, parentKey)) {
+        if (isComplex && isDataKeyMap(key, path)) {
           return (
             <Box key={key} sx={{ gridColumn: '1 / -1' }}>
-              <Nested label={label(key)} startOpen={depth < collapseDepth} selectable>
+              <Nested label={label(key)} startOpen={depth < collapseDepth}>
                 <SpecTree
                   value={val}
                   collapseDepth={collapseDepth}
                   depth={depth + 1}
                   verbatimKeys
-                  parentKey={key}
+                  path={childPath(key)}
                 />
               </Nested>
             </Box>
@@ -482,16 +496,22 @@ function ObjectNode({
         }
 
         if (isComplex) {
-          const chain = flattenChain(key, val, verbatimKeys);
+          const chain = flattenChain(key, val, verbatimKeys, path);
           return (
             <Box key={key} sx={{ gridColumn: '1 / -1' }}>
-              <Nested label={chain.label} startOpen={depth < collapseDepth}>
+              {/* A heading that names data -- a header, a parameter -- is
+                  what the user copies, so it stays selectable. */}
+              <Nested
+                label={chain.label}
+                startOpen={depth < collapseDepth}
+                selectable={verbatimKeys}
+              >
                 <SpecTree
                   value={chain.value}
                   collapseDepth={collapseDepth}
                   depth={depth + 1}
                   verbatimKeys={childVerbatim(key)}
-                  parentKey={key}
+                  path={childPath(key)}
                 />
               </Nested>
             </Box>
