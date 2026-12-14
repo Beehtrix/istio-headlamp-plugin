@@ -20,6 +20,8 @@ export interface SpecTreeProps {
    * written. Set for the maps keyed by a header or a parameter name.
    */
   verbatimKeys?: boolean;
+  /** Internal: the key this value sits under, for the maps that only name data in one place. */
+  parentKey?: string;
 }
 
 const MAX_DEPTH = 12;
@@ -29,6 +31,7 @@ export function SpecTree({
   collapseDepth = 3,
   depth = 0,
   verbatimKeys = false,
+  parentKey,
 }: SpecTreeProps) {
   if (depth > MAX_DEPTH) {
     return <Mono>…</Mono>;
@@ -43,6 +46,7 @@ export function SpecTree({
         collapseDepth={collapseDepth}
         depth={depth}
         verbatimKeys={verbatimKeys}
+        parentKey={parentKey}
       />
     );
   }
@@ -53,6 +57,7 @@ export function SpecTree({
         collapseDepth={collapseDepth}
         depth={depth}
         verbatimKeys={verbatimKeys}
+        parentKey={parentKey}
       />
     );
   }
@@ -144,14 +149,22 @@ function ScalarList({ items }: { items: unknown[] }) {
 export const DATA_KEY_MAPS = new Set([
   'headers',
   'withoutHeaders',
-  'set',
-  'add',
   'queryParams',
   'sourceLabels',
   'customTags',
 ]);
 
-const FREE_FORM_MAPS = new Set([
+/**
+ * `set` and `add` name a header operation (`headers.request.set`), where the
+ * keys below them are header names. Anywhere else they are ordinary schema
+ * field names, so they only count as data keys below a request or response.
+ */
+export function isDataKeyMap(key: string, parentKey?: string): boolean {
+  if (key === 'set' || key === 'add') return parentKey === 'request' || parentKey === 'response';
+  return DATA_KEY_MAPS.has(key);
+}
+
+export const FREE_FORM_MAPS = new Set([
   'labels',
   'matchLabels',
   'annotations',
@@ -331,11 +344,13 @@ function ArrayNode({
   collapseDepth,
   depth,
   verbatimKeys,
+  parentKey,
 }: {
   items: unknown[];
   collapseDepth: number;
   depth: number;
   verbatimKeys: boolean;
+  parentKey?: string;
 }) {
   if (items.length === 0) {
     return <Muted>(empty list)</Muted>;
@@ -353,6 +368,7 @@ function ArrayNode({
         collapseDepth={collapseDepth}
         depth={depth}
         verbatimKeys={verbatimKeys}
+        parentKey={parentKey}
       />
     );
   }
@@ -387,15 +403,17 @@ function ObjectNode({
   collapseDepth,
   depth,
   verbatimKeys,
+  parentKey,
 }: {
   obj: Record<string, unknown>;
   collapseDepth: number;
   depth: number;
   verbatimKeys: boolean;
+  parentKey?: string;
 }) {
   const label = (key: string) => (verbatimKeys ? key : humanizeKey(key));
   /** Keys below a data map are data, so the whole subtree renders as written. */
-  const childVerbatim = (key: string) => DATA_KEY_MAPS.has(key);
+  const childVerbatim = (key: string) => isDataKeyMap(key, parentKey);
   const entries = Object.entries(obj).filter(([, v]) => v !== undefined);
   if (entries.length === 0) {
     return <Muted>(empty)</Muted>;
@@ -447,15 +465,16 @@ function ObjectNode({
 
         // A header or parameter map keeps its keys as written, whatever the
         // values are, so it renders as its own node with verbatim keys.
-        if (isComplex && DATA_KEY_MAPS.has(key)) {
+        if (isComplex && isDataKeyMap(key, parentKey)) {
           return (
             <Box key={key} sx={{ gridColumn: '1 / -1' }}>
-              <Nested label={label(key)} startOpen={depth < collapseDepth}>
+              <Nested label={label(key)} startOpen={depth < collapseDepth} selectable>
                 <SpecTree
                   value={val}
                   collapseDepth={collapseDepth}
                   depth={depth + 1}
                   verbatimKeys
+                  parentKey={key}
                 />
               </Nested>
             </Box>
@@ -472,6 +491,7 @@ function ObjectNode({
                   collapseDepth={collapseDepth}
                   depth={depth + 1}
                   verbatimKeys={childVerbatim(key)}
+                  parentKey={key}
                 />
               </Nested>
             </Box>
@@ -495,10 +515,13 @@ function ObjectNode({
 function Nested({
   label,
   startOpen,
+  selectable = false,
   children,
 }: {
   label: string;
   startOpen: boolean;
+  /** A heading the user is meant to copy -- a header name -- stays selectable. */
+  selectable?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(startOpen);
@@ -514,6 +537,7 @@ function Nested({
         role="button"
         tabIndex={0}
         aria-expanded={open}
+        data-selectable={selectable ? 'true' : undefined}
         onClick={() => setOpen(o => !o)}
         onKeyDown={e => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -526,7 +550,7 @@ function Nested({
           alignItems: 'center',
           gap: 0.75,
           cursor: 'pointer',
-          userSelect: 'none',
+          userSelect: selectable ? 'text' : 'none',
           borderRadius: 0.5,
           px: 0.25,
           '&:hover': { bgcolor: 'action.hover' },

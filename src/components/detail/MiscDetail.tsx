@@ -160,7 +160,7 @@ export function telemetrySections(t: Telemetry): ReactNode[] {
               label: 'Disabled',
               render: x => <Mono>{x.disableSpanReporting ? 'yes' : undefined}</Mono>,
             },
-            { label: 'Custom tags', render: x => <InlineSpec value={x.customTags} /> },
+            { label: 'Custom tags', render: x => <InlineSpec value={x.customTags} dataKeys /> },
           ]}
         />
       </SectionBox>

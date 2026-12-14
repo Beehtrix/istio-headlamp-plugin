@@ -1,5 +1,5 @@
 import { Box, Typography } from '@mui/material';
-import { DATA_KEY_MAPS, humanizeKey } from './SpecTree';
+import { FREE_FORM_MAPS, humanizeKey, isDataKeyMap } from './SpecTree';
 
 /**
  * A flattened, one-line-per-leaf rendering of a spec fragment.
@@ -15,6 +15,11 @@ export interface InlineSpecProps {
   value: unknown;
   /** Stop flattening beyond this depth and print the remainder as JSON. */
   maxDepth?: number;
+  /**
+   * The value is itself a map keyed by user data -- a cell that shows
+   * `customTags` without its field name -- so its own keys stay as written.
+   */
+  dataKeys?: boolean;
 }
 
 interface Leaf {
@@ -22,8 +27,8 @@ interface Leaf {
   value: string;
 }
 
-export function InlineSpec({ value, maxDepth = 4 }: InlineSpecProps) {
-  const leaves = flatten(value, '', maxDepth, false);
+export function InlineSpec({ value, maxDepth = 4, dataKeys = false }: InlineSpecProps) {
+  const leaves = flatten(value, '', maxDepth, dataKeys);
 
   if (leaves.length === 0) {
     return (
@@ -65,7 +70,13 @@ export function InlineSpec({ value, maxDepth = 4 }: InlineSpecProps) {
  * `verbatimKeys` is set below a map keyed by a header or a parameter name, so
  * those keys stay as written (`headers.x-user-id.exact`).
  */
-export function flatten(value: unknown, prefix: string, depth: number, verbatimKeys = false): Leaf[] {
+export function flatten(
+  value: unknown,
+  prefix: string,
+  depth: number,
+  verbatimKeys = false,
+  parentKey?: string
+): Leaf[] {
   if (value === null || value === undefined) return [];
 
   if (Array.isArray(value)) {
@@ -74,7 +85,7 @@ export function flatten(value: unknown, prefix: string, depth: number, verbatimK
       return [{ path: prefix || 'items', value: value.join(', ') }];
     }
     return value.flatMap((v, i) =>
-      flatten(v, prefix ? `${prefix}[${i}]` : `[${i}]`, depth - 1, verbatimKeys)
+      flatten(v, prefix ? `${prefix}[${i}]` : `[${i}]`, depth - 1, verbatimKeys, parentKey)
     );
   }
 
@@ -88,7 +99,8 @@ export function flatten(value: unknown, prefix: string, depth: number, verbatimK
           v,
           prefix ? `${prefix}.${name}` : name,
           depth - 1,
-          DATA_KEY_MAPS.has(k)
+          isDataKeyMap(k, parentKey) || FREE_FORM_MAPS.has(k),
+          k
         );
       });
   }

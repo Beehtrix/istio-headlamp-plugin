@@ -99,4 +99,46 @@ describe('data keys in the spec views', () => {
     expect(paths).toContain('customtags.my-tag.environment.defaultvalue');
     expect(paths).not.toContain('customtags.my-tag.environment.defaultValue');
   });
+
+  // `set` and `add` belong to a header operation. Outside one they are schema
+  // fields, so their keys must be tidied like every other field name.
+  it('keeps header operation keys as written below request and response', () => {
+    const value = { headers: { request: { set: { 'x-user-id': { exact: '42' } } } } };
+    const { container } = render(createElement(SpecTree, { value, collapseDepth: 6 }));
+    expect(container.textContent).toContain('x-user-id');
+    const paths = flatten(value, '', 6).map(leaf => leaf.path);
+    expect(paths).toContain('headers.request.set.x-user-id.exact');
+  });
+
+  it('treats set and add as schema fields anywhere else', () => {
+    const value = { tls: { set: { mode: 'ISTIO_MUTUAL' } } };
+    const { container } = render(createElement(SpecTree, { value, collapseDepth: 6 }));
+    expect(container.textContent).toContain('Set');
+    expect(container.textContent).toContain('Mode');
+    expect(container.textContent).not.toContain('x-user-id');
+    const paths = flatten(value, '', 6).map(leaf => leaf.path);
+    expect(paths).toContain('tls.set.mode');
+  });
+
+  // A cell that shows `customTags` without its field name gets the same rule.
+  it('keeps a root data map as written in the inline view', () => {
+    const leaves = flatten({ env: { literal: { value: 'dev' } } }, '', 6, true);
+    expect(leaves.map(leaf => leaf.path)).toContain('env.literal.value');
+  });
+
+  it('keeps the keys of the free-form maps in the inline view', () => {
+    const leaves = flatten({ matchLabels: { 'team-id': 'blue' } }, '', 6);
+    expect(leaves.map(leaf => leaf.path)).toContain('matchlabels.team-id');
+  });
+
+  it('lets the user select a heading that names data', () => {
+    const { container } = render(
+      createElement(SpecTree, {
+        value: { headers: { request: { set: { 'x-user-id': '42' } } } },
+        collapseDepth: 6,
+      })
+    );
+    const headings = container.querySelectorAll('[data-selectable="true"]');
+    expect(headings.length).toBeGreaterThan(0);
+  });
 });
